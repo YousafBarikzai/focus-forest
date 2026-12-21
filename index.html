@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Focus Forest · study with Pip</title>
+<meta name="description" content="A cosy study timer. Focus, and Pip the red panda grows a little forest around you.">
+<meta name="theme-color" content="#1d4632">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Focus Forest">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<svg id="defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"></svg>
+<div id="app">
+  <main>
+    <section id="v-focus" class="screen" aria-label="Focus"></section>
+    <section id="v-habitat" class="screen" aria-label="Habitat"></section>
+    <section id="v-stats" class="screen" aria-label="Stats"></section>
+    <section id="v-friends" class="screen" aria-label="Challenges"></section>
+  </main>
+  <nav id="tabs" aria-label="Main"></nav>
+  <div id="sheet-root"></div>
+  <div id="fx" aria-live="polite"></div>
+  <div id="toast" role="status"></div>
+</div>
+<noscript><p style="color:#fff;padding:24px;font-family:sans-serif">Focus Forest needs JavaScript to run.</p></noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
