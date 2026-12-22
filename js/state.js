@@ -92,8 +92,9 @@ function save() {
   try { localStorage.setItem(KEYS[mode], JSON.stringify(S)); volatile = false; } catch (_) { volatile = true; }
 }
 
+export const DEMO_START_LEAVES = 455; // declared before the first load, which may need to create the Showcase profile
 S = load();
-if (mode === 'demo' && !S.sessions.length && !S.introDemo) { S = seedDemo(); save(); }
+if (mode === 'demo') { if (!S.sessions.length && !S.introDemo) S = seedDemo(); save(); }
 
 export const get = () => S;
 export const isDemo = () => mode === 'demo';
@@ -106,7 +107,7 @@ export function setMode(m) {
   mode = m;
   try { sessionStorage.setItem('ff:mode', m); } catch (_) { /* ignore */ }
   S = load();
-  if (m === 'demo' && !S.sessions.length && !S.introDemo) { S = seedDemo(); save(); }
+  if (m === 'demo') { if (!S.sessions.length && !S.introDemo) S = seedDemo(); save(); }
   emit();
 }
 export function resetDemo() { S = seedDemo(); save(); emit(); }
@@ -231,7 +232,6 @@ export function challengeProgress(c, s = S) {
 }
 
 // ---------- Showcase profile ----------
-export const DEMO_START_LEAVES = 455;
 export function seedDemo() {
   const s = defaults();
   s.name = 'Showcase';
