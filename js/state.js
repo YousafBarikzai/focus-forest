@@ -2,6 +2,7 @@
 // Real progress and the Showcase profile live under different storage keys and never mix.
 import { dayKey, addDays, daysBetween, uid, clamp, startOfDay, rng } from './util.js';
 import { NEW_GEAR, BUILDINGS, DECOR_ITEMS, FINDS, REGIONS, VILLAGERS, PLANT_INFO, WILD_INFO, TREASURE_INFO, adoptVillage, ensureQuests, sessionLoot, nextDiscovery, questProgress, reqText, allMet, counts, levelOf } from './catalog.js';
+import { HOME_ITEMS, VISITORS, FESTS, FEST_MIN, FRIEND, FURN, GROW, heartsOf } from './realm.js';
 
 export const STAGES = [
   { id: 0, at: 0, name: 'Woodland clearing', blurb: 'A quiet clearing in the trees. A good place to start a village.' },
@@ -64,10 +65,14 @@ function migrate(d) {
   const base = defaults();
   const out = { ...base, ...d, settings: { ...base.settings, ...(d.settings || {}) }, equipped: { ...base.equipped, ...(d.equipped || {}) } };
   out.v = 1;
-  const fresh = !d.village; adoptVillage(out); ensureQuests(out);
+  const fresh = !d.village; adoptVillage(out); furnish(out.village); ensureQuests(out);
   if (fresh) { const eq = { ...out.equipped }; syncUnlocks(out); out.equipped = eq; } // quietly recognise what was already earned
   return out;
 }
+
+// Everyone gets the same starter furniture; whatever is moved or bought afterwards is theirs.
+function furnish(v) { if (!v.home?.items) v.home = { nid: 20, items: HOME_ITEMS.map((x) => ({ ...x })) }; if (!Array.isArray(v.pots)) v.pots = []; for (const k of ['grown', 'fr', 'vistas', 'visited', 'fest', 'looks', 'trail']) v[k] ||= {}; if (v.looks.wall == null) v.looks = { wall: 0, floor: 0, ...v.looks }; return v; }
+export function seasonNow(d = new Date(), s = S) { const o = s.village.opts.season; if (o !== 'auto') return o; const m = d.getMonth(); return m < 2 || m === 11 ? 'winter' : m < 5 ? 'spring' : m < 8 ? 'summer' : 'autumn'; }
 
 function load() {
   try {
@@ -88,7 +93,7 @@ function save() {
 }
 
 S = load();
-if (mode === 'demo' && !S.sessions.length) { S = seedDemo(); save(); }
+if (mode === 'demo' && !S.sessions.length && !S.introDemo) { S = seedDemo(); save(); }
 
 export const get = () => S;
 export const isDemo = () => mode === 'demo';
@@ -101,10 +106,12 @@ export function setMode(m) {
   mode = m;
   try { sessionStorage.setItem('ff:mode', m); } catch (_) { /* ignore */ }
   S = load();
-  if (m === 'demo' && !S.sessions.length) { S = seedDemo(); save(); }
+  if (m === 'demo' && !S.sessions.length && !S.introDemo) { S = seedDemo(); save(); }
   emit();
 }
 export function resetDemo() { S = seedDemo(); save(); emit(); }
+// The playable introduction inside Showcase: a brand new village, saved only under the Showcase key.
+export function introDemo() { if (mode !== 'demo') return; const s = migrate({}); s.name = 'Showcase'; s.introDemo = true; s.settings.tod = 'day'; s.settings.wake = false; s.village.opts.season = 'summer'; s.village.opts.weather = 'clear'; s.village.seen = true; S = s; save(); emit(); }
 
 // ---------- derived data ----------
 export function leavesTotal(s = S) { return s.sessions.reduce((t, x) => t + (x.leaves || 0), 0); }
@@ -171,12 +178,18 @@ export function recordSession({ subject, planned, min, start, end, done, sim }) 
   const loot = sessionLoot(S, rec, { firstToday: todayBefore === 0, goalHit: todayBefore < goal && todayBefore + min >= goal }); v.acorns += loot.acorns; v.timber += loot.timber;
   // expeditions advance with focus minutes and have no deadline
   let region = null; if (v.expedition) { v.expedition.min += min; if (v.expedition.min >= REGIONS[v.expedition.id].minutes) { region = v.expedition.id; v.regions[region] = Date.now(); v.expedition = null; v.fresh = region; } }
+  // greenhouse plants drink focus minutes, and wait patiently in between
+  const grew = []; for (const p of v.pots) if (p && p.min < p.need) { p.min += min; if (p.min >= p.need) grew.push(p.id); }
+  let visitor = null; if (min >= 5) { v.visits = Math.min(3, (v.visits || 0) + 1); if (!v.visitor && v.visits >= 3) { v.visits = 0; visitor = inviteVisitor(v); } }
+  const keepsake = festival(v, min, end);
   const quests = settleQuests(end);
   const disc = min >= 10 ? nextDiscovery(S, S.sessions.length * 7) : null; if (disc) v.found[disc.id] = Date.now();
   const fresh = syncUnlocks(); const after = leavesTotal(); const fromStage = stageFor(before), toStage = stageFor(after);
   save(); emit();
-  return { rec, before, after, fromStage, toStage, fresh, streak: streakInfo(), beforeStreak, loot, quests, disc, region };
+  return { rec, before, after, fromStage, toStage, fresh, streak: streakInfo(), beforeStreak, loot, quests, disc, region, grew, visitor, keepsake };
 }
+function inviteVisitor(v) { const l = Object.keys(VISITORS), n = Object.values(v.visited).reduce((a, x) => a + (typeof x === 'number' && x < 1e6 ? x : 0), 0); const id = l[n % l.length], g = VISITORS[id].gifts, own = (t) => (v.bag[t] || 0) > 0 || v.home.items.some((x) => x.t === t); v.visitor = { id, gift: g.find((t) => !own(t)) || g[(v.visited[id] || 0) % g.length], at: Date.now() }; return id; }
+function festival(v, min, now) { const k = seasonNow(new Date(now)), f = FESTS[k]; v.fest[k] = (v.fest[k] || 0) + min; if (v.fest[k] < FEST_MIN || v.fest[k + '_got']) return null; v.fest[k + '_got'] = now; const [kind, id] = f.gift; v.found[id] = now; if (kind !== 'gear') v.bag[id] = (v.bag[id] || 0) + 1; return { kind, id, name: f.name }; }
 
 // ---------- village rules that change saved data ----------
 // Pays out finished quests. Quests never expire and are never failed.
@@ -188,6 +201,7 @@ export function settleQuests(now = Date.now()) {
     if (q.weekly) { q.start = now + 1; q.done = (q.done || 0) + 1; const d = nextDiscovery(S, q.done * 5 + 2); if (d) { v.found[d.id] = now; r.disc = d; } v.doneQuests.push('weekly' + q.done); }
     else { v.quests = v.quests.filter((x) => x !== q); v.doneQuests.push(q.id); }
     if (q.build) { const o = v.placed.find((p) => p.t === q.build); if (o && o.lv < 3) { o.lv++; r.upgraded = { id: o.t, lv: o.lv }; } else { v.acorns += 60; v.timber += 5; r.acorns += 60; r.timber += 5; } }
+    if (q.who) warm(v, q.who, 2);
     if (q.id === 'bridge') v.fresh = 'bridge';
     out.push(r);
   }
@@ -199,6 +213,15 @@ export function finishBreak() { // rest counts, too
 export function claimFind(f) { // something found while exploring
   const v = S.village; if (v.found[f.id]) return []; v.found[f.id] = Date.now(); if (f.kind === 'decor') v.bag[f.id] = (v.bag[f.id] || 0) + 1; const fresh = syncUnlocks(); save(); emit(); return fresh;
 }
+// ---------- friendship, greenhouse, workshop ----------
+function warm(v, id, n) { const f = (v.fr[id] ||= { p: 0, at: -1 }); f.p += n; if (FRIEND[id]?.gift && !f.gift && heartsOf(v, id) >= 3) { f.gift = 1; v.bag[FRIEND[id].gift] = (v.bag[FRIEND[id].gift] || 0) + 1; return FRIEND[id].gift; } return null; }
+// A chat brings you closer once after each focus session. There is no daily timer.
+export function chatWith(id) { const v = S.village, f = v.fr[id]; const n = S.sessions.length; if (f && f.at >= n) return { up: false, gift: null }; const h = heartsOf(v, id), gift = warm(v, id, 1); v.fr[id].at = n; const up = heartsOf(v, id) > h; syncUnlocks(); save(); return { up, gift }; }
+export function givePlant(id, pot) { const v = S.village, k = 'f_pot_' + pot; if (!(v.bag[k] > 0)) return null; v.bag[k]--; const h = heartsOf(v, id), like = FRIEND[id].like === pot, gift = warm(v, id, like ? 5 : 3); const fresh = syncUnlocks(); save(); emit(); return { like, up: heartsOf(v, id) > h, gift, fresh }; }
+export function welcomeVisitor() { const v = S.village, q = v.visitor; if (!q) return null; v.visited[q.id] = (v.visited[q.id] || 0) + 1; v.bag[q.gift] = (v.bag[q.gift] || 0) + 1; v.visitor = null; save(); emit(); return q.gift; }
+export function sow(i, id) { set((s) => { while (s.village.pots.length <= i) s.village.pots.push(null); s.village.pots[i] = { id, min: 0, need: GROW[id][2] }; }); }
+export function harvest(i) { const v = S.village, p = v.pots[i]; if (!p || p.min < p.need) return null; const first = !v.grown[p.id]; v.grown[p.id] ||= Date.now(); v.bag['f_pot_' + p.id] = (v.bag['f_pot_' + p.id] || 0) + 1; v.pots[i] = null; const fresh = syncUnlocks(); save(); emit(); return { id: p.id, first, fresh }; }
+export function craft(id) { const v = S.village, c = DECOR_ITEMS[id].cost; if (!canAfford(c)) return false; set(() => { v.acorns -= c[0]; v.timber -= c[1]; v.bag[id] = (v.bag[id] || 0) + 1; v.found[id] ||= Date.now(); }); return true; }
 export const canAfford = (c, s = S) => s.village.acorns >= c[0] && s.village.timber >= c[1];
 
 export function challengeProgress(c, s = S) {
@@ -242,7 +265,7 @@ export function seedDemo() {
   seedVillage(s);
   // everything earned at 455 Leaves is already unlocked, equipped and placed
   for (const it of ITEMS) if (earned(it, s)) s.unlocked.push(it.id);
-  s.equipped = { head: 'hat', face: 'glasses', neck: 'scarf', body: 'explorer', back: null }; s.village.bag = { snowpip: 0, goldlantern: 1, jar: 1 };
+  s.equipped = { head: 'hat', face: 'glasses', neck: 'scarf', body: 'explorer', back: null }; s.village.bag = { snowpip: 0, goldlantern: 1, jar: 1, f_quilt: 1, f_frogband: 1, f_pot_honeybell: 1 };
   s.challenges = [{ id: uid(), title: 'AI Club Study Sprint', goal: 300, days: 7, owner: 'You', mine: true, start: day0 - 5 * 864e5 }];
   return s;
 }
@@ -256,7 +279,11 @@ function seedVillage(s) { // a developed village, saved only under the Showcase 
   v.path = {}; const line = (k, x0, y0, x1, y1) => { for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) v.path[`${x},${y}`] = k; }; line('cobble', 14, 18, 27, 18); line('cobble', 19, 16, 19, 17); line('cobble', 24, 15, 25, 17); line('cobble', 19, 19, 19, 23); line('cobble', 22, 18, 22, 22); line('cobble', 20, 21, 22, 22); line('dirt', 7, 19, 14, 19); line('dirt', 12, 15, 13, 18); line('dirt', 7, 17, 7, 19); line('dirt', 7, 20, 8, 23); line('brick', 33, 19, 39, 19); line('brick', 37, 18, 37, 18); line('stepping', 14, 20, 14, 21); delete v.path['14,20']; line('stepping', 16, 27, 18, 27); line('cobble', 27, 19, 27, 19);
   v.fence = {}; for (let x = 8; x <= 15; x++) if (x !== 11) v.fence[`${x},${25}`] = 'picket'; for (const o of v.placed) { const f = DECOR_ITEMS[o.t]?.fp || [1, 1]; if (BUILDINGS[o.t]) continue; for (let i = 0; i < f[0]; i++) for (let j = 0; j < f[1]; j++) { delete v.path[`${o.x + i},${o.y + j}`]; delete v.fence[`${o.x + i},${o.y + j}`]; } }
   v.nid = 200; v.acorns = 640; v.timber = 58; v.gift = true; v.tut = 99; v.practiced = true; v.welcome = null; v.breaks = 9; v.regions = { autumn: now - 12 * 864e5, bamboo: now - 5 * 864e5 }; v.expedition = { id: 'snow', min: 95, start: now - 3 * 864e5 }; v.doneQuests = ['bridge', 'quill0', 'bramble0', 'weekly1', 'weekly2']; v.pip = { x: 21, y: 20 }; v.opts.season = 'summer'; v.opts.weather = 'clear';
-  for (const id of ['quill', 'bramble', 'clover', 'juniper', 'pocket', 'tamsin', 'maple']) v.met[id] = now - 9 * 864e5; for (const f of FINDS.autumn) v.found[f.id] = now - 11 * 864e5; for (const id of ['panda', 'bamboospout', ...Object.keys(PLANT_INFO).slice(0, 9), ...Object.keys(WILD_INFO).slice(0, 7), 'squirrelw', 'goldacorn', 'feather', 'compass']) v.found[id] = now - 6 * 864e5;
+  for (const id of ['quill', 'bramble', 'clover', 'juniper', 'pocket', 'tamsin', 'maple']) v.met[id] = now - 9 * 864e5; for (const f of FINDS.autumn.slice(0, 5)) v.found[f.id] = now - 11 * 864e5; for (const id of ['panda', 'bamboospout', ...Object.keys(PLANT_INFO).slice(0, 9), ...Object.keys(WILD_INFO).slice(0, 7), 'squirrelw', 'goldacorn', 'feather', 'compass']) v.found[id] = now - 6 * 864e5;
+  furnish(v); let k = 1; const F = (t, x, y, vr, r) => ({ id: k++, t, x, y, ...(vr != null ? { v: vr } : {}), ...(r ? { r } : {}) });
+  v.home = { nid: 60, items: [F('f_bed', 1, 3, 1), F('f_tallshelf', 3, 3), F('f_hearth', 4, 3), F('f_desk', 7, 3), F('f_globe', 9, 3), F('f_window', 7, 0), F('f_window', 1, 0), F('f_wide', 4, 1, 1), F('f_rug', 4, 6, 0), F('f_sofa', 4, 8, 2), F('f_tea', 6, 6), F('f_lamp', 0, 5, 0), F('f_wardrobe', 0, 8), F('f_mirror', 2, 8), F('f_ivy', 10, 3), F('f_piano', 8, 7), F('f_clock', 10, 9), F('f_tank', 0, 11), F('f_easel', 8, 11, 0), F('f_fern', 10, 13), F('f_leafmat', 4, 13, 0), F('f_teddy', 3, 5), F('f_pot_sunpea', 7, 9), F('f_bunting', 9 - 1, 0 + 2, 0)].filter((o) => o.t !== 'f_bunting') };
+  v.looks = { wall: 1, floor: 0, got: { wall1: 1, floor1: 1 } }; v.pots = [{ id: 'moonlily', min: 55, need: 75 }, { id: 'rosepuff', min: 50, need: 50 }, { id: 'stripeleaf', min: 14, need: 60 }, null, null]; v.grown = { sunpea: now - 5 * 864e5, honeybell: now - 2 * 864e5 }; v.bag.f_pot_honeybell = 1; v.visits = 0; v.visited = { rill: 1, hollow: now, autumn: now }; v.visitor = { id: 'fennel', gift: 'f_shelllamp', at: now }; v.vistas = { autumn: now - 4 * 864e5 }; v.fest = { summer: 40 };
+  v.fr = { quill: { p: 10, at: 0, gift: 1 }, clover: { p: 9, at: 0, gift: 1 }, bramble: { p: 5, at: 0 }, juniper: { p: 4, at: 0 }, pocket: { p: 3, at: 0 }, tamsin: { p: 2, at: 0 }, maple: { p: 2, at: 0 } };
   ensureQuests(s, now); const w = v.quests.find((q) => q.id === 'weekly'); w.start = now - 2 * 864e5; v.quests.push({ id: 'proj', t: 'Capstone Project', d: 'Study Machine Learning to upgrade the Greenhouse.', k: 'minutes', n: 120, subj: 'ml', build: 'greenhouse', start: startOfDay() - 9 * 864e5, r: [20, 0], project: true, custom: true }); if (questProgress(v.quests[v.quests.length - 1], s) >= 90) v.quests[v.quests.length - 1].n = questProgress({ ...v.quests[v.quests.length - 1], n: 1e6 }, s) + 30;
 }
 

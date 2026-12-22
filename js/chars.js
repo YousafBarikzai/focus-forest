@@ -23,6 +23,9 @@ const HEADS = { // front views; side and back are derived
   hare: { rows: mir(['....kk....', '...kCCk...', '...kCBk...', '...kCBk...', '...kCBCk..', '....kCCkkk', '...kCCCCCC', '..kCCCCCCC', '..kCCEECCC', '.kCCCEECCC', '.kCCCEECCC', '.kCPPCCCCC', '..kCCCCCCb', '...kCCCCCC', '....kkcccc', '......kkkk']), fur: 'C' },
   tanuki: { rows: mir(['..........', '..kkk.....', '.kbnnk....', '.knMnkkkkk'.replace('b', 'n'), '..knnnmmmm', '..kmmmmmmm', '.kmmmmmmmm', '.kmxxxxmmm', '.kxxxEExmm', '.kxxxEExMM', '.kMxxxxMMM', '.kMMMMMMMn', '..kMMMMMMn', '...kMMMMMM', '....kkmmmm', '......kkkk']), fur: 'm' },
   bat: { rows: mir(['.kk.......', '.kvk......', '.kvPk.....', '.kvPPk....', '..kvPkkkkk', '..kvvvvvvv', '.kvvvvvvvv', '.kvvvvvvvv', '.kvvyEEvvv', '.kvvvEEvvv', '.kvvvEEvvv', '.kvPPvvvvv', '..kvvvvvVP', '...kvvvvWV', '....kkvvvv', '......kkkk']), fur: 'v' },
+  frog: { rows: mir(['..........', '..........', '..........', '...kkkk...', '..kllLlk..', '..klllllkk', '..kllllllG', '.klllllllG', '.klllEEllG', '.klllEEllG', '.kGllEElGG', '.kGPGGGGGG', '..kGkkkkkk', '..klGGGGGG', '...kkllLLL', '.....kkkkk']), fur: 'l' },
+  tortoise: { rows: mir(['..........', '..........', '..........', '......kkkk', '....kkLLLL', '...kLLLLLL', '..kLLLLLLL', '..kLLLLLLL', '..kLLEELLL', '..kLLEELLL', '..kLLEELLL', '..klPLLLLL', '..kllLLLLL', '...klLkkkk', '....kkllll', '......kkkk']), fur: 'L' },
+  mole: { rows: mir(['..........', '..........', '..........', '..........', '......kkkk', '....kktttt', '...ktttttt', '..kttttttt', '..kttEEttt', '..kttEEttt', '..kttEEttt', '..ktttttPP', '..kttttPPP', '...kttMPPP', '....kkMMMM', '......kkkk']), fur: 't' },
   moth: { rows: mir(['.Y........', '..Yy......', '...yy.....', '....y.kkkk', '....ykuuuu', '...kuuuuuu', '..kuuWuuuu', '..kuWuuuuu', '.kuuuEEuuu', '.kuuuEEuuu', '.kuuuEEuuu', '.kuPPuuuuu', '..kuuuuuuv', '...kuuuuuu', '....kkVVVV', '......kkkk']), fur: 'u' },
 };
 function headPx(rows, map = M) { const p = new Px(20, 16); p.s(0, 0, rows, map); return p; }
@@ -54,6 +57,7 @@ const HATS = {
   pumpkin: [-6, mir(['........kG', '.....kkkkG', '....kRoRRo', '...kRRoRRo', '...kRRoRRo', '...krRrRRr', '...kkkkkkk'])],
   wreath: [1, mir(['...P.y..B.', '..PYPyWBYB', '...PGyGGBG', '....G..G..'])],
   leafhat: [-4, ['..............G.....', '............GGl.....', '......kkkkGGllk.....', '....kkGlGlllGlGkk...', '...kGllGGlGllGllGk..', '..kGGlGlllGlGlGGlGk.', '...kkkkkkkkkkkkkkk..']],
+  blossomhat: [-3, mir(['......p.Pp', '...PpPqPqP', '..PqPyPPyP', '.pPPPGPPPG', '..kkGGkGGk'])],
   miner: [-3, mir(['......kkkk', '....kkyyyy', '...kyyYykk', '...kyyyykW', '..kyyyyykk', '..kkkkkkkk'])],
 };
 const FACE = {
@@ -62,13 +66,13 @@ const FACE = {
 };
 function rim(p, side, c, fill) { const xs = side ? [[9, 4], [14, 3]] : [[4, 4], [12, 4]]; for (const [x, w] of xs) { if (fill) { p.r(x + 1, 8, w - 2, 3, fill); p.p(x + 1, 8, 'u5'); } p.r(x + 1, 7, w - 2, 1, c); p.r(x + 1, 11, w - 2, 1, c); p.r(x, 8, 1, 3, c); p.r(x + w - 1, 8, 1, 3, c); } const a = xs[0][0] + xs[0][1], b = xs[1][0]; p.r(a, 9, b - a, 1, c); }
 const NECK = { // colours: main, light, dark, tail
-  scarf: ['r2', 'r3', 'r1', 1], maplescarf: ['y2', 'r3', 'y1', 1], frostscarf: ['u3', 'w', 'u2', 1], bowtie: 'bow', bell: 'bell', lei: 'lei', ribbon: ['p3', 'y3', 'p2', 1],
+  scarf: ['r2', 'r3', 'r1', 1], maplescarf: ['y2', 'r3', 'y1', 1], frostscarf: ['u3', 'w', 'u2', 1], bowtie: 'bow', bell: 'bell', lei: 'lei', ribbon: ['p3', 'y3', 'p2', 1], friendpin: ['u3', 'k3', 'g3', 1],
 };
 const OUTFITS = { // main, light, dark, trim, style
   explorer: ['b3', 'b4', 'b2', 'g2', 'belt'], wizardrobe: ['p2', 'p3', 'p1', 'y3', 'robe'], jumper: ['r3', 'r4', 'r2', 'y3', 'stripe'], raincoat: ['y3', 'y4', 'y2', 'b1', 'button'],
-  dungarees: ['u2', 'u3', 'u1', 'w', 'bib'], tearobe: ['#5db39c', '#a3dcae', '#368489', 's5', 'robe'], gown: ['s1', 's2', 's0', 'y3', 'robe'], parka: ['u3', 'u4', 'u2', 'w', 'fur'], startunic: ['#33407a', '#4568a0', 'p0', 'y3', 'stars'], mossvest: ['g3', 'g4', 'g2', 'b4', 'button'],
+  dungarees: ['u2', 'u3', 'u1', 'w', 'bib'], tearobe: ['#5db39c', '#a3dcae', '#368489', 's5', 'robe'], gown: ['s1', 's2', 's0', 'y3', 'robe'], parka: ['u3', 'u4', 'u2', 'w', 'fur'], startunic: ['#33407a', '#4568a0', 'p0', 'y3', 'stars'], mossvest: ['g3', 'g4', 'g2', 'b4', 'button'], apron: ['b4', 'b5', 'b3', 'g3', 'bib'], vistacoat: ['#368489', '#5db39c', 'g1', 'y3', 'belt'],
 };
-const BACKS = { cape: ['p1', 'p2', 'p0', 'y4'], leafcape: ['g3', 'g4', 'g2', 'g5'], cloak: ['r2', 'r3', 'r1', 'y3'], wings: 'wings', backpack: 'pack', lanternpack: 'lantern', quiver: 'scrolls' };
+const BACKS = { cape: ['p1', 'p2', 'p0', 'y4'], leafcape: ['g3', 'g4', 'g2', 'g5'], cloak: ['r2', 'r3', 'r1', 'y3'], wings: 'wings', backpack: 'pack', lanternpack: 'lantern', quiver: 'scrolls', satchel: 'satchel', gemcloak: ['u1', 'p3', 'u0', 'u4'] };
 export const GEAR_ART = { head: Object.keys(HATS), face: Object.keys(FACE), neck: Object.keys(NECK), body: Object.keys(OUTFITS), back: Object.keys(BACKS) };
 
 // ---------------------------------------------------------------- the rig
@@ -105,7 +109,8 @@ function paintBack(p, id, dir, cx, y, f) {
   else if (b === 'wings') p.blit(layer(W, H, (l) => { const s = f % 2 ? 1 : 0; const w = (x, d) => { l.e(x + d * (6 - s), y + 1, 5 - s, 5, 'p3'); l.e(x + d * (5 - s), y + 8, 3.5, 3.5, 'k2'); l.e(x + d * (6 - s), y + 1, 2.5, 2.5, 'y3'); l.p(x + d * (5 - s), y + 8, 'y4'); }; if (dir === 's') w(cx - 3, -1); else { w(cx - 4, -1); w(cx + 4, 1); } }));
   else p.blit(layer(W, H, (l) => {
     const back = dir === 'u'; const x = dir === 's' ? cx - 11 : cx - 5, w = dir === 's' ? 7 : 10;
-    if (b === 'pack') { if (dir === 'd') { l.r(cx - 8, y + 1, 2, 7, 'g2'); l.r(cx + 6, y + 1, 2, 7, 'g2'); } else { l.r(x, y, w, 9, 'g2'); l.r(x, y, w, 3, 'g3'); l.r(x + 2, y + 4, w - 4, 4, 'b3'); l.p(x + (w >> 1), y + 5, 'y3'); l.r(x, y - 2, w, 2, 'r2'); } }
+    if (b === 'satchel') { if (dir === 'd') { l.l(cx - 6, y, cx + 6, y + 8, 'b3'); l.r(cx + 6, y + 5, 5, 5, 'g3'); l.r(cx + 6, y + 5, 5, 2, 'g4'); } else { const X = dir === 's' ? cx - 9 : cx - 6; if (back) l.l(cx + 6, y, cx - 4, y + 6, 'b3'); l.r(X, y + 3, 8, 7, 'g3'); l.r(X, y + 3, 8, 3, 'g4'); l.p(X + 4, y + 6, 'y3'); l.p(X + 2, y + 2, 'g5'); l.p(X + 5, y + 1, 'g5'); l.p(X + 3, y + 1, 'g4'); } }
+    else if (b === 'pack') { if (dir === 'd') { l.r(cx - 8, y + 1, 2, 7, 'g2'); l.r(cx + 6, y + 1, 2, 7, 'g2'); } else { l.r(x, y, w, 9, 'g2'); l.r(x, y, w, 3, 'g3'); l.r(x + 2, y + 4, w - 4, 4, 'b3'); l.p(x + (w >> 1), y + 5, 'y3'); l.r(x, y - 2, w, 2, 'r2'); } }
     else if (b === 'lantern') { if (dir === 'd') { l.r(cx - 8, y + 1, 2, 7, 'b2'); l.r(cx + 6, y + 1, 2, 7, 'b2'); l.l(cx + 7, y, cx + 10, y - 8, 'b2'); l.r(cx + 9, y - 7, 4, 5, 'y4'); } else { l.r(x, y, w, 9, 'b2'); l.r(x + 1, y + 1, w - 2, 3, 'b3'); l.l(x + 1, y, x - 1, y - 8, 'b2'); l.r(x - 3, y - 7, 4, 5, 'y4'); l.r(x - 2, y - 6, 2, 3, 'w'); } }
     else if (b === 'scrolls') { const X = back ? cx - 3 : dir === 's' ? cx - 10 : cx - 9; l.r(X, y - 3, 6, 11, 'b2'); l.r(X, y + 1, 6, 1, 'y3'); if (dir !== 'd' || 1) { l.r(X + 1, y - 7, 2, 4, 's5'); l.r(X + 4, y - 6, 1, 3, 's5'); l.p(X + 1, y - 7, 'r2'); } }
   }));
@@ -123,7 +128,8 @@ function paintNeck(p, id, dir, cx, y, f) {
 function rig(who, pose, dir, f, gear = {}) {
   const pip = who === 'pip', p = new Px(CW, CH), cx = 22; const spec = pip ? null : who; const H = pip ? null : HEADS[spec.species];
   const d = dir; let bob = 0, lift = 0, sq = 0, legs = [0, 0], arms = 'down', eyes = 'open';
-  if (pose === 'walk') { bob = f % 2 ? -1 : 0; legs = [[0, 0], [2, -2], [0, 0], [-2, 2]][f % 4]; arms = f % 4 === 1 ? 'swingA' : f % 4 === 3 ? 'swingB' : 'down'; }
+  if (pose === 'walk') { const q = [0, 2, 3, 2, 0, -2, -3, -2][f % 8]; bob = f % 4 === 0 ? -1 : 0; legs = [q, -q]; arms = q > 1 ? 'swingA' : q < -1 ? 'swingB' : 'down'; f = (f % 8) >> 1; }
+  else if (pose === 'sit') { sq = 3; bob = f % 2 ? 1 : 0; if (f === 3) eyes = 'blink'; }
   else if (pose === 'idle') { bob = f % 2 ? 1 : 0; if (f === 3) eyes = 'blink'; }
   else if (pose === 'celebrate') { lift = [0, -4, -7, -4][f % 4]; arms = 'up'; eyes = 'happy'; }
   else if (pose === 'wave') { arms = f % 2 ? 'waveA' : 'waveB'; eyes = 'happy'; }
@@ -140,6 +146,7 @@ function rig(who, pose, dir, f, gear = {}) {
     const w = f % 4 === 1 ? 1 : f % 4 === 3 ? -1 : 0;
     if (pip) p.blit(layer(CW, CH, (l) => tail(l, d === 's' ? [[cx - 4, by + 8], [cx - 15, by + 10 + w], [cx - 16 + w, by - 3]] : d === 'u' ? [[cx + 1, by + 7], [cx + 12, by + 12], [cx + 13 + w, by - 1]] : [[cx + 4, by + 8], [cx + 14, by + 10], [cx + 14 + w, by - 2]], ring, 3.7)));
     else if (spec.tail === 'bush') p.blit(layer(CW, CH, (l) => { const c = spec.tailCol; const s = d === 's' ? -1 : 1; l.e(cx + s * 9, by + 2 + w, 4, 6.5, c[1]); l.e(cx + s * 9 - 1, by + 1 + w, 2.6, 5, c[0]); l.e(cx + s * 11, by - 4 + w, 2.6, 2.6, c[2] || c[0]); }));
+    else if (spec.tail === 'shell') p.blit(layer(CW, CH, (l) => { const X = d === 's' ? cx - 4 : cx; l.e(X, by + 3, d === 's' ? 7 : 9.5, 8.5, 'b3'); l.e(X - 1, by + 2, d === 's' ? 5 : 7, 6, 'b4'); if (d === 'u') for (const [a, b] of [[-4, 0], [2, 0], [-1, 5], [-1, -4]]) { l.r(X + a, by + 2 + b, 3, 3, 'b2'); } }));
     else if (spec.tail === 'puff') { if (d !== 'd') p.blit(layer(CW, CH, (l) => l.e(d === 's' ? cx - 6 : cx, by + 7, 2.5, 2.5, 'w'))); }
     else if (spec.tail === 'long') p.blit(layer(CW, CH, (l) => { const s = d === 's' ? -1 : 1; for (let i = 0; i < 9; i++) l.e(cx + s * (4 + i), by + 8 - (i * i) / 18, 2 - i * 0.1, 1.8, spec.tailCol[0]); }));
     else if (spec.tail === 'wings') p.blit(layer(CW, CH, (l) => { const s = f % 2; for (const k of d === 's' ? [-1] : [-1, 1]) { l.e(cx + k * (9 - s), by + 1, 6 - s, 5.5, spec.tailCol[0]); l.e(cx + k * (8 - s), by + 7, 4, 4, spec.tailCol[1]); l.e(cx + k * (10 - s), by, 2, 2, spec.tailCol[2]); } }));
@@ -211,6 +218,9 @@ export const VSPEC = {
   nimbus: { species: 'hare', cloth: ['u2', 'u3', 'u1', 'w', 'fur'], limb: 'u4', tail: 'puff' },
   vesper: { species: 'moth', cloth: ['p2', 'p3', 'p1', 'y4', 'stars'], limb: 'p2', tail: 'wings', tailCol: ['p4', 'u4', 'y3'] },
   glim: { species: 'bat', cloth: ['s1', 's2', 's0', 'u3', 'button'], limb: 'p1', tail: 'wings', tailCol: ['p1', 'p1', 'p2'] },
+  rill: { species: 'frog', cloth: ['r2', 'r3', 'r1', 'y3', 'button'], limb: 'g3' },
+  fennel: { species: 'tortoise', cloth: ['b3', 'b4', 'b2', 'y3', 'belt'], limb: 'g4', tail: 'shell', hat: HATS.straw },
+  dig: { species: 'mole', cloth: ['u1', 'u2', 'u0', 'y3', 'bib'], limb: 's2', hat: HATS.miner },
 };
 for (const k in VSPEC) if (VSPEC[k].hat && !VSPEC[k].hat[1].length) delete VSPEC[k].hat;
 export function villagerFrame(id, pose, dir, f) { return cached(`v|${id}|${pose}|${dir}|${f}`, () => { const px = rig(VSPEC[id], pose, dir === 'l' || dir === 'r' ? 's' : dir, f); return dir === 'l' ? px.flip() : px; }); }
@@ -235,6 +245,11 @@ const W = {
   panda: [['.kk....kk..', '.kWWWWWWk..', '.WkkWWkkW..', '.WkWWWWkW..', '.WWWkkWWW..', 'kkkWWWWkkk.', 'kkkkkkkkkk.', '.kWWWWWWk..', '.kk....kk..'], ['.kk....kk..', '.kWWWWWWk..', '.WkkWWkkW..', '.WWWWWWWW..', '.WWWkkWWW..', 'kkkWWWWkkk.', 'kkkkkkkkkk.', '.kWWWWWWk..', '.kk....kk..']],
   moonmoth: [['.uu...uu.', 'uYuk.kuYu', 'uuuukuuuu', '.uuukuuu.', '.VuukuuV.', '.V..k..V.', '.V.....V.'], ['...uku...', '..uukuu..', '..uukuu..', '...uku...', '..VukuV..', '..V.k.V..', '..V...V..']],
   gemsnail: [['....BBB....', '...BCcBB...', '..BCBcBbB..', '..BcBBcbB..', 'S.bBccBbb..', 'SSSbbbbbSS.', '.SSSSSSSSSS'], ['....BBB....', '...BCcBB...', '..BCBcBbB..', '..BcBBcbB..', '.SbBccBbb..', '.SSbbbbbSS.', '.SSSSSSSSS.']],
+  russetmouse: [['..oo.......', '..oRo.RRR..', '.kRRRRRRRR.', 'pRRRRRRRRRR', '..MMRRRR..R', '...m..m..RR'], ['..oo.......', '..oRo.RRR..', '.kRRRRRRRR.', 'pRRRRRRRRR.', '..MMRRRR.RR', '....mm...R.']],
+  heron: [['..ttt.....', 'yyCkB.....', '..CB......', '...CB.....', '...CB.....', '...CBBB...', '...CCBBBb.', '....CCBBbb', '.....CC...', '.....x.x..', '.....x.x..', '.....x.x..', '....xx.xx.'], ['..........', '..ttt.....', 'yyCkB.....', '..CB......', '...CB.....', '...CBBB...', '...CCBBBb.', '....CCBBbb', '.....CC...', '.....x.xx.', '.....x....', '.....x....', '....xx....']],
+  lumibug: [['..Y...Y..', '...y.y...', '..VVVVV..', '.VYVYVYV.', '.vVVVVVv.', '..vyYyv..', '...YyY...'], ['.Y.....Y.', '..y...y..', '..VVVVV..', '.VYVYVYV.', '.vVVVVVv.', '..vYyYv..', '...yYy...']],
 };
+const swap = (id, m) => W[id].map((fr) => fr.map((r) => [...r].map((c) => m[c] || c).join('')));
+W.snowfox = swap('foxcub', { a: 'W', W: 'C', x: 'T' }); W.gemfinch = swap('bluetit', { B: 'P', b: 'V', W: 'C', y: 'B' });
 export const WILDLIFE = Object.keys(W);
 export function critter(id, f = 0) { return cached(`w|${id}|${f % 2}`, () => art(W[id][f % 2]).outline('b0')); }
