@@ -1,7 +1,7 @@
 {
-  "name": "Focus Forest",
+  "name": "Focus Forest: Woodland Kingdom",
   "short_name": "Focus Forest",
-  "description": "A cosy study timer. Focus, and Pip the red panda grows a little forest around you.",
+  "description": "A cosy study timer that builds a pixel-art village. Focus with Pip the red panda and grow your own woodland kingdom.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

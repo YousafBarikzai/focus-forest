@@ -1,25 +1,18 @@
 // The four main screens. Each exposes mount() / render() / tick().
-import { $, $$, esc, fmtClock, fmtMin, fmtHours, fmtTimeOfDay, fmtDayLabel, dayKey, addDays, startOfDay, clamp } from './util.js';
+import { $, $$, esc, fmtClock, fmtMin, fmtHours, fmtTimeOfDay, fmtDayLabel, dayKey, addDays, startOfDay } from './util.js';
 import * as St from './state.js';
-import { STAGES, DECOR, GEAR, itemById } from './state.js';
+import { STAGES } from './state.js';
 import * as T from './timer.js';
-import { sceneSVG, applyScene, setPipState, icon, decorIcon, gearIcon, todNow, TOD_LABEL } from './art.js';
-import { openModal, toast, confirmModal } from './ui.js';
-import * as Share from './share.js';
+import { icon } from './art.js';
+import { confirmModal } from './ui.js';
+import { ico } from './pix.js';
+import { E, ctx, heroMount, syncWorld, seat } from './village.js';
 
-export const ctx = { go: () => {}, actions: {} }; // wired by app.js
-
-export function sceneProps(s = St.get(), over = {}) {
-  const L = St.leavesTotal(s);
-  const decor = s.unlocked.filter((id) => DECOR.some((d) => d.id === id) && !s.hiddenDecor.includes(id));
-  const tod = s.settings.tod === 'auto' ? todNow() : s.settings.tod;
-  return { stage: St.stageFor(L), decor, gear: s.equipped, tod, ...over };
-}
 const TIPS = [
   'Short, focused blocks with real breaks help you remember more than one long slog.',
   'During a break, look at something far away for 20 seconds to rest your eyes.',
   'Stand up, stretch and sip some water between sessions.',
-  'Missed a day? Your habitat is safe. Come back whenever you are ready.',
+  'Missed a day? Your village is safe. Come back whenever you are ready.',
   'Write down what you will study before you press start.',
   'Phone on silent and face-down. Pip will keep you company.',
 ];
@@ -39,20 +32,23 @@ export const Focus = {
     if (t.phase === 'break') return 'break';
     return t.pausedAt ? 'idle' : 'focus';
   },
-  setPip(state, ms) { this.override = state; setPipState(this.root, state); if (ms) { clearTimeout(this._ot); this._ot = setTimeout(() => { this.override = null; setPipState(this.root, this.pipState()); }, ms); } else this.override = null; },
-  mount(root) { this.root = root; this.build(); },
+  // Pip acts out the timer inside the real village
+  setPip(state, ms) { this.override = state; if (state === 'celebrate') { E.act('celebrate'); if (ms) E.pip.until = E.t + ms / 1000; } clearTimeout(this._ot); if (ms) this._ot = setTimeout(() => { this.override = null; this.pose(true); }, ms); else { this.override = null; this.pose(true); } },
+  pose(force) { const st = this.pipState(); E.calm = st === 'focus'; if (!E.hero || (!force && st === this._st)) return; this._st = st; seat(st === 'focus' ? 'study' : st === 'break' ? 'relax' : null); },
+  mount(root) { this.root = root; },
+  show() { if (!this.hero) this.build(); else { heroMount(this.hero); this._st = null; this.pose(true); } },
   build() {
-    const s = St.get(); const p = sceneProps(s); this.key = `${p.tod}|${St.isDemo()}`;
+    this.key = `${St.isDemo()}`;
     this.root.innerHTML = `${St.isDemo() ? `<div class="demo-banner"><span class="tag">${icon('wand', 16)} Showcase Mode</span><span class="acts"><button class="hot" data-a="demo-run">${icon('play', 12)} 5s focus</button><button data-a="demo-panel">Controls</button></span></div>` : ''}
-      <div class="hero" id="hero">${sceneSVG({ ...p, pip: this.pipState(), id: 'f' })}
+      <div class="hero" id="hero">
+        <div class="hero-top"><div class="brand"><span>Focus Forest</span></div><div class="hero-chips"><button class="chipx" id="leafChip" aria-label="Leaves, open the village">${ico('leaf')}<b id="leafNum"></b></button><button class="chipx sq" id="btnMenu" aria-label="Show menu" aria-pressed="false">${icon('people', 18)}</button><button class="chipx sq" id="btnSet" aria-label="Settings">${icon('sliders', 18)}</button></div></div>
         <div class="pip-hit" id="pipHit" role="button" tabindex="0" aria-label="Say hello to Pip"></div>
-        <div class="hero-top"><div class="brand">${icon('leaf', 22)} Focus Forest</div><div class="hero-chips"><button class="glass" id="leafChip" aria-label="Leaves">${icon('leaf', 18)}<span id="leafNum"></span></button><button class="glass round" id="btnSet" aria-label="Settings">${icon('sliders', 18)}</button></div></div>
         <div class="bubble" id="bubble" role="status"></div></div>
       <section class="sheet" id="sheet"></section>`;
-    this.svg = $('svg.scene', this.root);
-    this.renderSheet(); this.chips();
+    this.hero = $('#hero'); heroMount(this.hero); this._st = null; this.pose(true); this.renderSheet(); this.chips();
     $('#btnSet').onclick = () => ctx.actions.settings();
-    $('#leafChip').onclick = () => ctx.go('habitat');
+    $('#btnMenu').innerHTML = icon('menu', 18); $('#btnMenu').onclick = (e) => { const on = document.body.classList.toggle('peek'); e.currentTarget.setAttribute('aria-pressed', on); };
+    $('#leafChip').onclick = () => ctx.go('village');
     const hit = $('#pipHit'); hit.onclick = () => this.poke(); hit.onkeydown = (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), this.poke());
     this.root.onclick = (e) => { const a = e.target.closest('[data-a]'); if (a && a.dataset.a.startsWith('demo')) ctx.actions[a.dataset.a]?.(); };
     clearTimeout(this._g); this._g = setTimeout(() => !St.get().timer && this.say(this.greeting()), 900);
@@ -65,16 +61,15 @@ export const Focus = {
     return GREETS[new Date().getDate() % GREETS.length];
   },
   poke() {
-    const t = St.get().timer; const pip = $('.pip', this.root); if (!pip) return;
-    if (t?.phase === 'focus' && !t.pausedAt) { this.say('Shh... I am reading too.', 2200); pip.classList.add('react-love'); setTimeout(() => pip.classList.remove('react-love'), 1900); return; }
-    const picks = [['react-wave', 'Hello, friend!'], ['react-hop', 'Wheee!'], ['react-love', 'You are doing wonderfully.']]; const [c, line] = picks[(Math.random() * picks.length) | 0];
-    pip.classList.remove('react-wave', 'react-hop', 'react-love'); void pip.getBoundingClientRect(); pip.classList.add(c); setTimeout(() => pip.classList.remove(c), 2000); this.say(line, 2400);
+    const t = St.get().timer;
+    if (t?.phase === 'focus' && !t.pausedAt) { this.say('Shh... I am reading too.', 2200); return; }
+    const [c, line] = [['wave', 'Hello, friend!'], ['celebrate', 'Wheee!'], ['love', 'You are doing wonderfully.']][(Math.random() * 3) | 0]; const back = E.pip.pose;
+    E.pose(c === 'love' ? 'wave' : c, 'd', t ? 0 : 1700); E.burst(E.pip.x, E.pip.y - 30, 'heart', c === 'love' ? 8 : 3); if (t) setTimeout(() => { if (E.hero && this._st === this.pipState()) E.pose(back, 'd'); }, 1700); this.say(line, 2400);
   },
   chips() { const L = St.leavesTotal(); const n = $('#leafNum'); if (n) n.textContent = L; },
   render() {
-    const s = St.get(); const p = sceneProps(s); const key = `${p.tod}|${St.isDemo()}`;
-    if (!this.svg || !this.svg.isConnected || key !== this.key) { this.build(); return; }
-    applyScene(this.svg, { ...p, state: this.pipState() }); this.renderSheet(); this.chips();
+    if (!this.hero || `${St.isDemo()}` !== this.key) { this.build(); return; }
+    if (E.hero) { syncWorld(); this.pose(); } this.renderSheet(); this.chips();
   },
   renderSheet() {
     const s = St.get(), t = s.timer, sh = $('#sheet'); if (!sh) return;
@@ -83,7 +78,7 @@ export const Focus = {
     const today = St.todayMin(s), goal = s.settings.dailyGoal, L = St.leavesTotal(s), stage = St.stageFor(L), next = STAGES[stage + 1];
     const useDemo = demo && s.settings.demoTimer;
     const ring = `<div class="ring-wrap"><svg viewBox="0 0 240 240" aria-hidden="true"><circle class="ring-track" cx="120" cy="120" r="104" fill="none" stroke-width="14"/><circle id="ringProg" class="ring-prog" cx="120" cy="120" r="104" fill="none" stroke="${t?.phase === 'break' ? 'url(#ringBreak)' : 'url(#ringGrad)'}" stroke-width="14" stroke-linecap="round" transform="rotate(-90 120 120)" stroke-dasharray="653.45" stroke-dashoffset="653.45"/>
-      <g id="knob" style="transition:transform .3s linear"><circle r="11" fill="#fff" stroke="#efe2c2" stroke-width="2"/><path d="M-5,5 C-5,-2 -1,-6 6,-7 C6,0 2,5 -5,5Z M-5,5 L2,-2" fill="#7fc15f" stroke="#2d6a47" stroke-width="1.2" stroke-linejoin="round"/></g></svg>
+      <g id="knob" style="transition:transform .3s linear"><rect x="-11" y="-9" width="22" height="18" fill="#5b3a3c"/><rect x="-9" y="-11" width="18" height="22" fill="#5b3a3c"/><rect x="-9" y="-9" width="18" height="18" fill="#fff6dd"/><rect x="-3" y="-6" width="9" height="6" fill="#88c163"/><rect x="-6" y="-3" width="9" height="9" fill="#5aa157"/></g></svg>
       <div class="ring-center"><div class="phase" id="phaseTxt"></div><div class="time" id="timeTxt" aria-live="off">00:00</div><div class="sub" id="subTxt"></div></div></div>`;
     const subjects = `<div class="label">Studying</div><div class="chips" id="subjects" role="group" aria-label="Subject">${s.subjects.map((x) => `<button class="chip" style="--c:${x.color}" data-sub="${x.id}" aria-pressed="${x.id === subj.id}"><span class="dot"></span>${esc(x.name)}</button>`).join('')}<button class="chip add" data-a="addsub" aria-label="Add subject">${icon('plus', 16)} New</button></div>`;
     const durs = [15, 25, 45, 60]; const custom = !durs.includes(mins);
@@ -94,9 +89,9 @@ export const Focus = {
     else controls = `<div class="controls">${t.pausedAt ? `<button class="btn green" data-a="resume">${icon('play', 20)} Resume</button>` : `<button class="btn green" data-a="pause">${icon('pause', 20)} Pause</button>`}<button class="btn ghost" data-a="finish">Finish early</button></div>`;
     const tip = running && t.phase === 'break' ? BREAK_SAYS[Math.floor(Date.now() / 20000) % BREAK_SAYS.length] : running ? 'Stay on this screen or lock your phone. The timer keeps real time.' : TIPS[(new Date().getDate() + s.sessions.length) % TIPS.length];
     sh.innerHTML = `${ring}${running ? '' : subjects + duration}<div class="dock">${controls}</div>
-      <div class="goal"><div class="goal-top"><span>Today's goal</span><span>${today} / ${goal} min${today >= goal ? ' ✓' : ''}</span></div><div class="bar"><i style="--p:${Math.min(100, (today / goal) * 100)}%"></i></div>${next ? `<div class="sub" style="margin-top:8px">${next.at - L} Leaves until <b>${esc(next.name)}</b></div>` : '<div class="sub" style="margin-top:8px">Fully grown habitat 🌳 Keep decorating!</div>'}</div>
+      <div class="goal"><div class="goal-top"><span>Today's goal</span><span>${today} / ${goal} min${today >= goal ? ' ✓' : ''}</span></div><div class="bar"><i style="--p:${Math.min(100, (today / goal) * 100)}%"></i></div>${next ? `<div class="sub" style="margin-top:8px">${next.at - L} Leaves until <b>${esc(next.name)}</b> opens</div>` : '<div class="sub" style="margin-top:8px">The whole woodland is open. Keep building!</div>'}</div>
       <div class="tip">${icon('info', 20)}<span>${esc(tip)}</span></div>`;
-    document.body.classList.toggle('running', running);
+    document.body.classList.toggle('running', running); document.body.classList.toggle('zen', running && t.phase === 'focus' && !t.pausedAt); if (!running) document.body.classList.remove('peek');
     this.bindSheet(sh); this.tick(true);
   },
   bindSheet(sh) {
@@ -116,52 +111,9 @@ export const Focus = {
     const ang = frac * 2 * Math.PI - Math.PI / 2; $('#knob').style.transform = `translate(${120 + 104 * Math.cos(ang)}px,${120 + 104 * Math.sin(ang)}px)`;
     $('#timeTxt').textContent = t ? fmtClock(T.remaining(t)) : demoSel ? '00:05' : fmtClock(mins * 60000);
     const subj = s.subjects.find((x) => x.id === (t?.subject || s.settings.subject));
-    $('#phaseTxt').textContent = !t ? 'Focus time' : t.phase === 'break' ? 'Break time' : t.pausedAt ? 'Paused' : (subj?.name || 'Focus');
-    $('#subTxt').textContent = !t ? (demoSel ? 'Earns 30 Leaves (demo)' : `Earns ${mins} Leaves`) : t.pausedAt ? 'Tap resume when ready' : `Ends at ${fmtTimeOfDay(t.endAt)}`;
-    if (t && !force) document.title = `${fmtClock(T.remaining(t))} · Focus Forest`; else if (!t) document.title = 'Focus Forest · study with Pip';
-  },
-};
-
-// =====================================================================  HABITAT
-export const ui = { preview: null, tab: 'decor' };
-export const Habitat = {
-  mount(root) { this.root = root; },
-  render() {
-    const s = St.get(), L = St.leavesTotal(s), st = St.stageFor(L), cur = STAGES[st], next = STAGES[st + 1];
-    const shown = ui.preview ?? st; const p = sceneProps(s, { stage: shown });
-    const pct = next ? Math.round(((L - cur.at) / (next.at - cur.at)) * 100) : 100;
-    const todSel = s.settings.tod;
-    const tile = (it, kind) => {
-      const un = s.unlocked.includes(it.id); const on = kind === 'decor' ? un && !s.hiddenDecor.includes(it.id) : s.equipped[it.slot] === it.id;
-      const need = it.leaves != null ? (L >= it.leaves ? 'Unlocked' : `${it.leaves - L} Leaves to go`) : it.how;
-      return `<button class="item ${un ? (on ? 'on' : '') : 'locked'}" data-item="${it.id}" aria-label="${esc(it.name)} ${un ? (on ? 'shown' : 'hidden') : 'locked'}"><span class="art">${kind === 'decor' ? decorIcon(it.id, 64) : gearIcon(it.id, 70)}</span>${un ? (on ? `<span class="mark">${icon('check', 14)}</span>` : '') : `<span class="lock">${icon('lock', 13)}</span>`}<b>${esc(it.name)}</b><small>${un ? (kind === 'decor' ? (on ? 'Placed' : 'Hidden') : on ? 'Wearing' : 'Tap to wear') : esc(need)}</small></button>`;
-    };
-    this.root.innerHTML = `<div class="hab-hero">${sceneSVG({ ...p, pip: 'idle', id: 'h' })}
-        ${ui.preview != null ? `<button class="glass prev-badge" data-a="unpreview">${icon('eye', 16)} Previewing stage ${shown + 1} · tap to return</button>` : ''}
-        <div class="tod-row" role="group" aria-label="Time of day">${['auto', 'dawn', 'day', 'dusk', 'night'].map((k) => `<button data-tod="${k}" aria-pressed="${todSel === k}" aria-label="${TOD_LABEL[k]}" title="${TOD_LABEL[k]}">${k === 'auto' ? 'A' : icon(k === 'night' ? 'moon' : k === 'day' ? 'sparkle' : 'leaf', 16)}</button>`).join('')}</div></div>
-      <div class="pad" style="padding-top:18px">
-        <div class="eyebrow">Stage ${st + 1} of ${STAGES.length}</div><h1 class="h1" style="margin:2px 0 4px">${esc(cur.name)}</h1><p class="muted" style="font-weight:600">${esc(cur.blurb)}</p>
-        <div class="card" style="margin-top:14px"><div class="goal-top"><span>${L} Leaves</span><span>${next ? `${next.at - L} to ${esc(next.name)}` : 'Fully grown!'}</span></div><div class="bar"><i style="--p:${pct}%"></i></div><p class="sub" style="margin-top:8px">1 Leaf for every completed focus minute. Nothing here is ever taken away.</p></div>
-        <div class="sec-title"><h2>Growth stages</h2><span class="sub">Tap to preview</span></div>
-        <div class="roadmap">${STAGES.map((x) => `<button class="stage-card ${x.id <= st ? 'done' : ''} ${x.id === st ? 'cur' : ''} ${ui.preview === x.id ? 'sel' : ''}" data-prev="${x.id}"><span class="n">${x.id <= st ? icon('check', 16) : x.id + 1}</span><b>${esc(x.name)}</b><span>${x.at} Leaves</span></button>`).join('')}</div>
-        <div class="seg" role="group" style="margin:16px 0 12px"><button data-tab="decor" aria-pressed="${ui.tab === 'decor'}">Decorations</button><button data-tab="gear" aria-pressed="${ui.tab === 'gear'}">Pip's wardrobe</button></div>
-        ${ui.tab === 'decor' ? `<div class="grid">${DECOR.map((d) => tile(d, 'decor')).join('')}</div>` : `<div class="grid">${GEAR.map((g) => tile(g, 'gear')).join('')}</div><p class="sub" style="margin-top:10px">One item per slot: head, face, neck and back.</p>`}
-      </div>`;
-    this.bind();
-  },
-  bind() {
-    this.root.onclick = (e) => {
-      const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
-      if (d.tod) { St.set((x) => { x.settings.tod = d.tod; }); return; }
-      if (d.prev != null) { ui.preview = +d.prev === St.stageFor(St.leavesTotal()) ? null : +d.prev; this.render(); return; }
-      if (d.a === 'unpreview') { ui.preview = null; this.render(); return; }
-      if (d.tab) { ui.tab = d.tab; this.render(); return; }
-      if (d.item) {
-        const it = itemById(d.item); const s = St.get();
-        if (!s.unlocked.includes(it.id)) { toast(it.leaves != null ? `Unlocks at ${it.leaves} Leaves` : `${it.how} to unlock`); return; }
-        St.set((x) => { if (it.kind === 'decor') { const i = x.hiddenDecor.indexOf(it.id); i >= 0 ? x.hiddenDecor.splice(i, 1) : x.hiddenDecor.push(it.id); } else x.equipped[it.slot] = x.equipped[it.slot] === it.id ? null : it.id; });
-      }
-    };
+    $('#phaseTxt').textContent = !t ? 'Focus time' : t.practice ? 'Practice' : t.phase === 'break' ? 'Break time' : t.pausedAt ? 'Paused' : (subj?.name || 'Focus');
+    $('#subTxt').textContent = !t ? (demoSel ? '+30 Leaves (demo)' : `+${mins} Leaves, +${mins * 2} Acorns`) : t.pausedAt ? 'Tap resume when ready' : `Ends at ${fmtTimeOfDay(t.endAt)}`;
+    if (t && !force) document.title = `${fmtClock(T.remaining(t))} · Focus Forest`; else if (!t) document.title = 'Focus Forest: Woodland Kingdom';
   },
 };
 

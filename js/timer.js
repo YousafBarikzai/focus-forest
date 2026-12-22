@@ -5,9 +5,9 @@ import * as St from './state.js';
 export const DEMO_MS = 5000;   // the Showcase timer really lasts five seconds...
 export const DEMO_SIM = 30;    // ...and counts as a 30-minute session
 
-export function start({ phase, minutes, subject, demo = false }) {
+export function start({ phase, minutes, subject, demo = false, practice = false }) {
   const now = Date.now(); const ms = demo ? DEMO_MS : minutes * 60000;
-  St.set((s) => { s.timer = { phase, subject, startAt: now, endAt: now + ms, plannedMs: ms, planned: demo && phase === 'focus' ? DEMO_SIM : minutes, sim: demo ? 1 : 0, pausedAt: null, pausedMs: 0 }; });
+  St.set((s) => { s.timer = { phase, subject, startAt: now, endAt: now + ms, plannedMs: ms, planned: demo && phase === 'focus' ? DEMO_SIM : minutes, sim: demo ? 1 : 0, ...(practice ? { practice: 1 } : {}), pausedAt: null, pausedMs: 0 }; });
 }
 export const current = () => St.get().timer;
 export function remaining(t = current()) { if (!t) return 0; return Math.max(0, t.endAt - (t.pausedAt ?? Date.now())); }

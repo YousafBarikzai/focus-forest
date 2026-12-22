@@ -1,18 +1,24 @@
 // App glue: routing, timer lifecycle, celebrations, settings and Showcase Mode.
 import { $, $$, esc, fmtMin, startOfDay, sleep } from './util.js';
 import * as St from './state.js';
-import { STAGES, DECOR, GEAR, itemById } from './state.js';
+import { STAGES, itemById } from './state.js';
 import * as T from './timer.js';
-import { defsSVG, icon, pipSVG, todNow } from './art.js';
+import { defsSVG, icon } from './art.js';
 import { applyMotion, toast, openModal, confirmModal, promptModal } from './ui.js';
 import * as FX from './fx.js';
 import * as Share from './share.js';
-import { Focus, Habitat, Stats, Friends, ctx, sceneProps, ui } from './views.js';
+import * as Amb from './ambient.js';
+import { Focus, Stats, Friends } from './views.js';
+import { Village, E, Tut, ctx, syncWorld, wardrobeSheet, nameOf } from './village.js';
+import { ico, fit, postcard as postcardOf } from './pix.js';
+import { REGIONS, BUILDINGS } from './catalog.js';
+const nameOfBuilding = (id) => BUILDINGS[id].name;
 
-const VIEWS = { focus: Focus, habitat: Habitat, stats: Stats, friends: Friends };
-const TABS = [['focus', 'Focus', 'timer'], ['habitat', 'Habitat', 'tree'], ['stats', 'Stats', 'chart'], ['friends', 'Friends', 'people']];
+const VIEWS = { focus: Focus, village: Village, stats: Stats, friends: Friends };
+const TABS = [['focus', 'Focus', 'timer'], ['village', 'Village', 'tree'], ['stats', 'Stats', 'chart'], ['friends', 'Friends', 'people']];
 let current = 'focus', busy = false, wake = null;
 
+const arrivedByInvite = location.hash.startsWith('#/join'); // an invite comes first, the welcome waits for the next visit
 // ---------- boot ----------
 $('#defs').innerHTML = defsSVG();
 $('#tabs').innerHTML = TABS.map(([id, label, ic]) => `<button data-go="${id}" aria-label="${label}">${icon(ic, 24)}<span>${label}</span></button>`).join('');
@@ -24,12 +30,14 @@ export function go(name) {
   if (!VIEWS[name]) name = 'focus'; current = name;
   $$('.screen').forEach((s) => s.classList.toggle('active', s.id === `v-${name}`));
   $$('#tabs button').forEach((b) => b.setAttribute('aria-current', b.dataset.go === name ? 'page' : 'false'));
-  if (name !== 'habitat') ui.preview = null;
-  VIEWS[name].render(); $(`#v-${name}`).scrollTop = 0;
+  if (name !== 'village') Village.hide();
+  if (name === 'village') Village.show(); else if (name === 'focus') Focus.show(); else { E.stop(); VIEWS[name].render(); }
+  if (name === 'focus') Focus.render(); $(`#v-${name}`).scrollTop = 0; Amb.update();
   if (location.hash !== `#/${name}` && !location.hash.startsWith('#/join')) history.replaceState(null, '', `#/${name}`);
 }
 ctx.go = go;
-St.subscribe(() => { if (current !== 'habitat' || !ui.__lock) VIEWS[current].render(); });
+St.subscribe(() => VIEWS[current].render());
+window.addEventListener('resize', () => { E.resize(); if (current === 'focus') E.snap(); });
 
 // ---------- ticking ----------
 function tick() {
@@ -66,16 +74,18 @@ function startBreak(long) {
 async function completeTimer(t, early = false) {
   if (busy) return; busy = true;
   try {
-    St.set((x) => { x.timer = null; }); releaseWake(); Focus.setPip(null); document.title = 'Focus Forest · study with Pip';
+    St.set((x) => { x.timer = null; }); releaseWake(); Focus.setPip(null); document.title = 'Focus Forest: Woodland Kingdom';
+    if (t.practice) { await FX.sessionComplete({ practice: true, gear: St.get().equipped, after: 0 }); Tut.practiceDone(); busy = false; return; }
     if (t.phase === 'break') {
+      const br = early ? null : St.finishBreak();
       FX.sfx.soft(); notify('Break over', 'Ready for another round?');
       if (early) { busy = false; return; }
-      toast('Break over. Ready for another round?', 3600); Focus.say('Refreshed? Whenever you are ready.', 4200); busy = false; return;
+      toast(br.quests.length ? `Break over. Quest complete: ${br.quests[0].t}` : br.bonus ? `Break over. The tea house left you ${br.bonus} Acorns.` : 'Break over. Ready for another round?', 3600); Focus.say('Refreshed? Whenever you are ready.', 4200); busy = false; return;
     }
     const min = early ? T.focusedMinutes(t) : t.planned;
     if (min < 1) { toast('Under a minute, so nothing was recorded.'); busy = false; return; }
     const res = St.recordSession({ subject: t.subject, planned: t.planned, min, start: t.startAt, end: early ? Date.now() : t.endAt, done: !early, sim: !!t.sim });
-    notify('Session complete', `+${res.rec.leaves} Leaves for Pip's forest`);
+    notify('Session complete', `+${res.rec.leaves} Leaves for Pip's village`);
     if (go && current !== 'focus') go('focus');
     await celebrate(res, early);
   } catch (e) { console.error(e); } finally { busy = false; }
@@ -83,24 +93,36 @@ async function completeTimer(t, early = false) {
 async function celebrate(res, early) {
   const s = St.get(); const sub = s.subjects.find((x) => x.id === res.rec.subject);
   const cur = STAGES[res.fromStage], nxt = STAGES[res.fromStage + 1];
-  const msg = !nxt ? 'Your habitat is fully grown. Keep decorating it!' : res.after >= nxt.at ? 'A new habitat stage is waiting for you!' : `${nxt.at - res.after} more Leaves until ${nxt.name}`;
+  const msg = !nxt ? 'The whole woodland is open. Keep building!' : res.after >= nxt.at ? 'New land is opening!' : `${nxt.at - res.after} more Leaves until ${nxt.name} opens`;
   const today = St.todayMin(s); const longDue = (s.cycle || 0) >= 4;
   const nudge = today >= 180 ? 'That is a lot of focus today. A proper rest helps it stick.' : early ? 'Every minute counts. Come back whenever you like.' : '';
-  let want = null;
-  // show things as they were before this session's rewards, so each reveal is a surprise
+  let want = null; const go2 = (a) => { if (a !== 'done') want = a; };
+  // Pip keeps the old outfit until each new piece is revealed
   const gearBefore = { ...s.equipped }; for (const it of res.fresh) if (it.kind === 'gear' && gearBefore[it.slot] === it.id) gearBefore[it.slot] = null;
-  const freshIds = res.fresh.map((i) => i.id); const propsBefore = (stage) => { const p = sceneProps(St.get(), stage == null ? {} : { stage }); return { ...p, gear: gearBefore, decor: p.decor.filter((d) => !freshIds.includes(d)) }; };
-  const act = await FX.sessionComplete({ minutes: res.rec.min, leaves: res.rec.leaves, subject: sub?.name || 'Study', gear: gearBefore, early, sim: res.rec.sim, before: res.before, after: res.after, cur, next: nxt, msg, streak: res.streak.cur, today, goal: s.settings.dailyGoal, longBreakDue: longDue, breakMin: longDue ? s.settings.longBreakMin : s.settings.breakMin, nudge });
-  for (let i = res.fromStage + 1; i <= res.toStage; i++) { const a = await FX.stageUnlock({ from: i - 1, to: i, props: propsBefore() }); if (a === 'habitat') want = 'habitat'; }
-  for (const it of res.fresh) { const a = await FX.rewardReveal(it, { gear: St.get().equipped }); if (a === 'habitat') want = 'habitat'; }
+  const disc = res.disc && { ...res.disc, name: nameOf(res.disc.kind, res.disc.id)[0] };
+  const act = await FX.sessionComplete({ minutes: res.rec.min, leaves: res.rec.leaves, subject: sub?.name || 'Study', gear: gearBefore, early, sim: res.rec.sim, before: res.before, after: res.after, cur, next: nxt, msg, loot: res.loot, quests: res.quests, disc, streak: res.streak.cur, today, goal: s.settings.dailyGoal, longBreakDue: longDue, breakMin: longDue ? s.settings.longBreakMin : s.settings.breakMin, nudge });
+  for (let i = res.fromStage + 1; i <= res.toStage; i++) go2(await FX.stageUnlock({ from: i - 1, to: i }));
+  if (res.region) { const r = REGIONS[res.region]; const a = await FX.discover({ badge: 'New place discovered', img: `<div class="pcard">${fit(postcardOf(res.region), 230, 120)}</div>`, title: r.name, sub: r.blurb, act: ['region', 'Go there now'] }); if (a === 'region') want = 'region'; }
+  // the most special rewards get a full reveal, everything else goes into one short list
+  const order = [...res.fresh].sort((a, b) => (b.special ? 1 : 0) - (a.special ? 1 : 0)); const show = order.slice(0, order.length > 2 ? 1 : 2), rest = order.slice(show.length);
+  for (const it of show) { const a = await FX.rewardReveal(it); if (a !== 'done' && want !== 'region') want = a; }
+  const also = [...rest.map((i) => ({ kind: i.kind, id: i.id, slot: i.slot, name: i.name })), ...(disc && rest.length ? [disc] : []), ...res.quests.flatMap((q) => [...(q.upgraded ? [{ kind: 'building', id: q.upgraded.id, name: `${nameOfBuilding(q.upgraded.id)} ${q.upgraded.lv}` }] : []), ...(q.disc ? [{ ...q.disc, name: nameOf(q.disc.kind, q.disc.id)[0] }] : [])])];
+  if (also.length) await FX.summary(also);
   if (act === 'break' && !early) startBreak(longDue);
-  if (want) { ui.preview = null; if (res.fresh.some((i) => i.kind === 'gear')) ui.tab = 'gear'; else if (res.fresh.length) ui.tab = 'decor'; go('habitat'); }
-  else if (res.toStage > res.fromStage || res.fresh.length) { Focus.setPip('celebrate', 2400); }
+  if (want) { go('village'); if (want === 'region') { St.quiet((x) => { x.village.fresh = null; }); Village.travel(res.region); } else if (want === 'wardrobe') setTimeout(() => wardrobeSheet((show.find((i) => i.kind === 'gear') || {}).slot), 500); else if (want === 'build') setTimeout(() => Village.act('build'), 400); }
+  else if (res.toStage > res.fromStage || res.fresh.length) Focus.setPip('celebrate', 2400);
 }
+FX.world.show = (host, from, to) => { // the live village plays inside the celebration
+  if (E.region !== 'home') E.enter('home'); const sp = [[20, 19], [6, 21], [9, 31], [37, 19], [35, 33], [21, 41]][to]; const calm = E.calm; E.calm = false; E.hidePip = true; E.mount(host, { hero: true }); syncWorld({ stage: from }); const pip = { x: E.pip.x, y: E.pip.y, pose: E.pip.pose, dir: E.pip.dir }; const pan = { x: sp[0] * 16, y: sp[1] * 16, keep: true }; E.panTo = pan; E.cam.x = pan.x - E.vw / 2; E.cam.y = pan.y - E.vh / 2; E.drain(true);
+  const arrive = () => { if (!host.isConnected) return; const n = E.nearestFree(sp[0], sp[1] + 1); if (n) { E.pip.x = n[0] * 16 + 8; E.pip.y = n[1] * 16 + 10; } E.hidePip = false; E.act('celebrate'); E.pip.until = null; };
+  return { open: (st, now) => { if (now) setTimeout(arrive, 30); else setTimeout(arrive, 1300); if (now) syncWorld({ stage: st }); else { E.unlockPlot(st); E.burst(pan.x, pan.y, 'leaf', 40); } E.panTo = pan; }, done: () => { Object.assign(E.pip, pip, { until: 0, path: [] }); E.hidePip = false; E.panTo = null; E.clearing = null; E.calm = calm; if (current === 'village') { E.mount($('#vilHost')); E.hero = false; E.resize(true); } else if (current === 'focus') Focus.show(); syncWorld(); } };
+};
 
 // ---------- actions (wired into the views) ----------
 const A = ctx.actions;
 A.start = startFocus;
+A.pokePip = () => Focus.poke();
+A.practice = () => { if (St.get().timer) return toast('A timer is already running'); FX.unlockAudio(); go('focus'); T.start({ phase: 'focus', minutes: 1, subject: St.get().settings.subject, demo: true, practice: true }); FX.sfx.start(); Focus.say('Just five seconds. Breathe in...', 3000); };
 A.pause = () => { T.pause(); Focus.say('Take a breath. I will hold your place.', 3000); };
 A.resume = () => { T.resume(); Focus.say('Back to it!', 2000); };
 A.break = () => startBreak(false);
@@ -133,13 +155,14 @@ A.resultCard = async (c) => {
   if (!c) return; const s = St.get(); const p = St.challengeProgress(c, s); const L = St.leavesTotal(s); const stage = St.stageFor(L);
   const m = openModal(`<div class="eyebrow">Result card</div><h2>${esc(c.title)}</h2><div id="rcBox" class="card cream empty">Painting your card…</div><div class="notice">${icon('info', 20)}<span>The card says <b>Self-reported · not verified</b>.</span></div><div class="actions"><button class="btn green" id="rcS" disabled>${icon('share', 18)} Share image</button><button class="btn ghost" id="rcD" disabled>${icon('download', 18)} Save PNG</button></div>`, { label: 'Result card' });
   try {
-    const blob = await Share.makeCard({ title: c.title, owner: c.mine ? (s.settings.nick || 'You') : c.owner, min: p.min, goal: c.goal, days: c.days, leaves: L, stage, scene: { stage, tod: sceneProps(s).tod, decor: sceneProps(s).decor, gear: s.equipped, pip: 'idle' } });
+    const blob = await Share.makeCard({ title: c.title, owner: c.mine ? (s.settings.nick || 'You') : c.owner, min: p.min, goal: c.goal, days: c.days, leaves: L, stage, scene: villagePhoto() });
     const url = URL.createObjectURL(blob); $('#rcBox', m.el).className = ''; $('#rcBox', m.el).innerHTML = `<img src="${url}" alt="Result card for ${esc(c.title)}" style="width:100%;border-radius:20px;box-shadow:var(--shadow-1)">`;
     const file = new File([blob], 'focus-forest-result.png', { type: 'image/png' });
     $('#rcD', m.el).disabled = false; $('#rcD', m.el).onclick = () => Share.downloadBlob(blob, 'focus-forest-result.png');
     $('#rcS', m.el).disabled = false; $('#rcS', m.el).onclick = async () => { if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: c.title, text: `My self-reported result: ${p.min}/${c.goal} min on Focus Forest` }); return; } catch (e) { if (e.name === 'AbortError') return; } } Share.downloadBlob(blob, 'focus-forest-result.png'); toast('Saved as an image'); };
   } catch (e) { console.error(e); $('#rcBox', m.el).textContent = 'Could not draw the card on this device.'; }
 };
+function villagePhoto() { if (E.region !== 'home') E.enter('home'); syncWorld(); const p = E.pip.pose; E.pose('wave', 'd'); const c = E.photo(250, 225); E.pose(p, 'd'); return c; }
 function joinModal(inv, sample = false) {
   const r = inv.result && inv.result.min > 0 ? inv.result : null;
   const m = openModal(`<div class="eyebrow">${sample ? 'Sample invite' : 'Challenge invite'}</div><h2>${esc(inv.title)}</h2><p style="font-weight:700;margin:4px 0 10px"><b>${esc(inv.owner)}</b> invites you to study <b>${inv.goal} minutes</b> in <b>${inv.days} days</b>.</p>
@@ -167,13 +190,15 @@ A.settings = () => {
     ${sw('sound', s.settings.sound, 'Sounds', 'Soft chimes, made on the fly')}${sw('wake', s.settings.wake, 'Keep screen awake', 'While a focus session runs')}${sw('notify', s.settings.notify, 'Notifications', 'Only while the app stays open in the background. There is no server to send them.')}
     <div class="setrow"><div>Motion<small>Reduces animation and skips celebration delays</small></div></div><div class="seg" id="motSeg">${[['auto', 'Auto'], ['reduce', 'Reduce'], ['full', 'Full']].map(([k, l]) => `<button data-mot="${k}" aria-pressed="${s.settings.motion === k}">${l}</button>`).join('')}</div>
     <div class="setrow"><div>Subjects</div></div><div class="chips" style="flex-wrap:wrap" id="subSet">${s.subjects.map((x) => `<span class="chip" style="--c:${x.color}"><span class="dot"></span>${esc(x.name)}${s.subjects.length > 1 ? `<button data-rm="${x.id}" aria-label="Remove ${esc(x.name)}">${icon('x', 14)}</button>` : ''}</span>`).join('')}</div>
+    <div class="sec-title" style="margin-top:14px"><h2 style="font-size:19px">Woodland Kingdom</h2></div>
+    <button class="showcase-btn" data-tour="1"><span class="b">${ico('paw', 2)}</span><span>Play the introduction<small>Pip shows you how to study, build, upgrade and explore</small></span></button><button class="showcase-btn" data-world="1"><span class="b">${ico('sun', 2)}</span><span>Weather, seasons and sounds<small>Time of day, rain, snow and ambient volume</small></span></button>
     <div class="sec-title" style="margin-top:14px"><h2 style="font-size:19px">Showcase Mode</h2></div>
     <button class="showcase-btn" data-sc="${demo ? 'exit' : 'enter'}"><span class="b">${icon('wand', 22)}</span><span>${demo ? 'Exit to my real profile' : 'Enter Showcase Mode'}<small>${demo ? 'Back to your own progress' : 'A separate sample profile for demos. Your real progress is never touched.'}</small></span></button>
     <div class="sec-title" style="margin-top:14px"><h2 style="font-size:19px">Your data</h2></div>
     <p class="sub" style="margin-bottom:10px">Everything stays on this device${St.isVolatile() ? ' <b>(storage is unavailable, so progress may not persist)</b>' : ''}. Export a backup any time.</p>
     <div class="actions" style="margin-top:0"><button class="btn ghost sm" id="exp">${icon('download', 16)} Export</button><button class="btn ghost sm" id="imp">${icon('copy', 16)} Import</button><button class="btn ghost sm danger" id="wipe">${icon('trash', 16)} ${demo ? 'Reset sample' : 'Erase all'}</button></div>
     <input type="file" id="impF" accept="application/json" hidden>
-    <p class="sub" style="margin-top:14px;text-align:center">Focus Forest 1.0 · made with leaves</p>`, { label: 'Settings' });
+    <p class="sub" style="margin-top:14px;text-align:center">Focus Forest: Woodland Kingdom 2.0</p>`, { label: 'Settings' });
   const e = m.el; const set = (fn) => St.set(fn);
   $('#goalR', e).oninput = (ev) => { $('#gV', e).textContent = ev.target.value + ' minutes'; }; $('#goalR', e).onchange = (ev) => set((x) => { x.settings.dailyGoal = +ev.target.value; });
   $('#brR', e).oninput = (ev) => { $('#bV', e).textContent = ev.target.value + ' min'; }; $('#brR', e).onchange = (ev) => set((x) => { x.settings.breakMin = +ev.target.value; });
@@ -186,10 +211,12 @@ A.settings = () => {
       b.setAttribute('aria-checked', on); set((x) => { x.settings[k] = on; });
     } else if (b.dataset.mot) { set((x) => { x.settings.motion = b.dataset.mot; }); applyMotion(); $$('#motSeg button', e).forEach((x) => x.setAttribute('aria-pressed', x === b)); }
     else if (b.dataset.rm) { set((x) => { x.subjects = x.subjects.filter((y) => y.id !== b.dataset.rm); if (!x.subjects.some((y) => y.id === x.settings.subject)) x.settings.subject = x.subjects[0].id; }); m.close(); setTimeout(A.settings, 400); }
+    else if (b.dataset.tour) { m.close(); if (St.get().timer) toast('Finish or end the current timer first'); else setTimeout(() => Tut.start(), 300); }
+    else if (b.dataset.world) { m.close(); go('village'); setTimeout(() => Village.act('world'), 350); }
     else if (b.dataset.sc) { m.close(); b.dataset.sc === 'enter' ? enterShowcase() : exitShowcase(); }
     else if (b.id === 'exp') { Share.downloadBlob(new Blob([St.exportJSON()], { type: 'application/json' }), `focus-forest-${St.isDemo() ? 'showcase' : 'backup'}.json`); toast('Backup saved'); }
     else if (b.id === 'imp') $('#impF', e).click();
-    else if (b.id === 'wipe') { const ok = await confirmModal({ title: demo ? 'Reset the sample profile?' : 'Erase all progress?', body: demo ? 'This only resets the Showcase sample. Your real profile is untouched.' : 'This removes every session, Leaf, decoration and accessory from this device. Export a backup first if you might want it back.', ok: demo ? 'Reset sample' : 'Erase everything', danger: true }); if (ok) { St.wipe(); m.close(); toast(demo ? 'Sample profile reset' : 'All data erased'); } }
+    else if (b.id === 'wipe') { const ok = await confirmModal({ title: demo ? 'Reset the sample profile?' : 'Erase all progress?', body: demo ? 'This only resets the Showcase sample. Your real profile is untouched.' : 'This removes every session, Leaf, building and accessory from this device. Export a backup first if you might want it back.', ok: demo ? 'Reset sample' : 'Erase everything', danger: true }); if (ok) { St.wipe(); m.close(); toast(demo ? 'Sample profile reset' : 'All data erased'); } }
   });
   $('#impF', e).onchange = async (ev) => {
     const f = ev.target.files[0]; if (!f) return;
@@ -202,22 +229,28 @@ A.settings = () => {
 };
 
 // ---------- Showcase Mode ----------
-function enterShowcase() { St.setMode('demo'); go('focus'); toast('Showcase Mode. Your real progress is untouched.', 3200); setTimeout(() => Focus.say('Welcome to the showcase! Try the 5-second focus.', 4200), 600); }
-function exitShowcase() { St.setMode('real'); go('focus'); toast('Back to your real profile'); }
+function swapProfile() { E.placedAt = false; if (E.region !== 'home') E.enter('home'); E.npcs = {}; E.anims = {}; E.panTo = null; }
+function enterShowcase() { swapProfile(); St.setMode('demo'); go('focus'); toast('Showcase Mode. Your real progress is untouched.', 3200); setTimeout(() => Focus.say('Welcome to the showcase! Try the 5-second focus.', 4200), 600); }
+function exitShowcase() { swapProfile(); St.setMode('real'); go('focus'); toast('Back to your real profile'); }
 A['demo-run'] = () => { go('focus'); if (St.get().timer) return toast('A timer is already running'); St.set((x) => { x.settings.demoTimer = true; }); setTimeout(startFocus, 50); };
 A['demo-panel'] = () => {
-  const row = (id, ic, t, d) => `<button class="showcase-btn" data-d="${id}"><span class="b">${icon(ic, 22)}</span><span>${t}<small>${d}</small></span></button>`;
-  const m = openModal(`<div class="eyebrow">Showcase Mode</div><h2>Demo controls</h2><p class="muted" style="font-weight:600;margin-bottom:12px">Everything here runs on the sample profile. Your real progress is never touched.</p>
-    ${row('run', 'play', 'Run the 5-second focus', 'Full flow: session cheer, stage unlock and a special reward')}${row('stage', 'tree', 'Play stage unlock', 'Plants grow into the next habitat stage')}${row('reward', 'sparkle', 'Play special reward', 'Gift reveal for the Starlight Cape')}${row('done', 'leaf', 'Play session celebration', 'Leaves fly to the counter (not recorded)')}${row('cheer', 'flame', 'Make Pip celebrate', 'Hops, cheers and throws confetti')}${row('invite', 'link', 'Open sample challenge invite', 'What a friend receives, self-reported')}${row('reset', 'trash', 'Reset showcase profile', 'Back to the starting point')}${row('exit', 'x', 'Exit to my real profile', '')}`, { label: 'Showcase controls' });
+  const row = (id, ic, t, d) => `<button class="showcase-btn" data-d="${id}"><span class="b">${ico(ic, 2)}</span><span>${t}<small>${d}</small></span></button>`;
+  const m = openModal(`<div class="eyebrow">Showcase Mode</div><h2>Demo controls</h2><p class="muted" style="font-weight:600;margin-bottom:12px">Everything here runs on a sample profile. Your real progress is never touched.</p>
+    ${row('run', 'leaf', 'Run the 5-second focus', 'Rewards, new land, a new place and a special cape')}${row('village', 'home', 'Walk around the village', 'Tap to move Pip, meet friends, visit buildings')}${row('build', 'hammer', 'Watch a building upgrade', 'Upgrades the Observatory, with sample materials')}${row('biome', 'map', 'Visit Autumn Hollow', 'One of five places beyond the woodland')}${row('bamboo', 'map', 'Explore Bamboo Grove', 'Three hidden finds are still waiting here')}${row('dress', 'hat', 'Open the dressing room', '42 original accessories')}${row('book', 'book', 'Open the collection book', 'Plants, wildlife, treasures and friends')}${row('night', 'moon', 'Switch day and night', 'Lanterns, windows and fireflies')}${row('season', 'sun', 'Next season', 'Spring, summer, autumn, winter with weather')}
+    ${row('stage', 'gem', 'Play new land opening', 'Preview only, nothing is recorded')}${row('reward', 'acorn', 'Play special reward', 'The Starlight Cape reveal')}${row('invite', 'scroll', 'Open sample challenge invite', 'What a friend receives, self-reported')}${row('reset', 'erase', 'Reset showcase profile', 'Back to the starting point')}${row('exit', 'home', 'Exit to my real profile', '')}`, { label: 'Showcase controls' });
   m.el.addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-d]'); if (!b) return; const id = b.dataset.d; m.close(); await sleep(420); const s = St.get();
+    if (s.timer && ['village', 'build', 'biome', 'bamboo', 'stage'].includes(id)) return toast('Let the timer finish first');
     if (id === 'run') A['demo-run']();
-    else if (id === 'stage') { const st = St.stageFor(St.leavesTotal(s)); const to = Math.min(5, st + 1), from = to - 1; await FX.stageUnlock({ from, to, props: sceneProps(s, { stage: from }), preview: true }); }
+    else if (id === 'village') go('village');
+    else if (id === 'build') { go('village'); await sleep(700); const o = s.village.placed.find((p) => p.t === 'observatory'); if (o.lv >= 3) return toast('Already at level 3. Reset the showcase to see it again.'); St.set((x) => { x.village.acorns += 600; x.village.timber += 60; }); const { buildingSheet } = await import('./village.js'); buildingSheet(o); }
+    else if (id === 'biome') { go('village'); Village.travel('autumn'); } else if (id === 'bamboo') { go('village'); Village.travel('bamboo'); }
+    else if (id === 'dress') { go('village'); setTimeout(() => wardrobeSheet('body'), 350); } else if (id === 'book') { go('village'); setTimeout(() => Village.act('book'), 350); }
+    else if (id === 'night') { St.set((x) => { x.settings.tod = x.settings.tod === 'night' ? 'day' : 'night'; }); } else if (id === 'season') { const l = ['spring', 'summer', 'autumn', 'winter']; St.set((x) => { const o = x.village.opts; o.season = l[(l.indexOf(o.season) + 1) % 4]; o.weather = { spring: 'petals', summer: 'clear', autumn: 'leaves', winter: 'snow' }[o.season]; }); toast(`Now it is ${s.village.opts.season}`); }
+    else if (id === 'stage') { go('focus'); const st = St.stageFor(St.leavesTotal(s)); const to = Math.min(5, st + 1); await FX.stageUnlock({ from: to - 1, to, preview: true }); }
     else if (id === 'reward') await FX.rewardReveal(itemById('cape'), { preview: true });
-    else if (id === 'done') { go('focus'); const L = St.leavesTotal(s); await FX.sessionComplete({ minutes: 25, leaves: 25, subject: s.subjects[0].name, gear: s.equipped, early: false, sim: true, before: L, after: L + 25, cur: STAGES[St.stageFor(L)], next: STAGES[St.stageFor(L) + 1], msg: 'Preview only. Nothing was recorded.', streak: St.streakInfo(s).cur + 1, today: St.todayMin(s) + 25, goal: s.settings.dailyGoal, longBreakDue: false, breakMin: s.settings.breakMin }); }
-    else if (id === 'cheer') { go('focus'); Focus.setPip('celebrate', 3600); Focus.say('We did it! Thank you for studying with me!', 3400); FX.sfx.fanfare(); FX.confetti($('#hero'), { n: 90, origin: [0.5, 0.6], rain: 1500 }); }
     else if (id === 'invite') A.sampleInvite();
-    else if (id === 'reset') { if (await confirmModal({ title: 'Reset the showcase?', body: 'Restores the sample profile. Your real progress is not affected.', ok: 'Reset' })) { St.resetDemo(); go('focus'); toast('Showcase reset'); } }
+    else if (id === 'reset') { if (await confirmModal({ title: 'Reset the showcase?', body: 'Restores the sample profile. Your real progress is not affected.', ok: 'Reset' })) { swapProfile(); St.resetDemo(); go('focus'); toast('Showcase reset'); } }
     else if (id === 'exit') exitShowcase();
   });
 };
@@ -229,12 +262,18 @@ function handleHash() {
     const code = h.slice(7); history.replaceState(null, '', '#/friends'); go('friends');
     try { joinModal(Share.unpack(code)); } catch (_) { toast('That invite link looks damaged'); }
   } else if (h === '#/showcase') { if (!St.isDemo()) enterShowcase(); else go('focus'); history.replaceState(null, '', '#/focus'); }
-  else { const n = h.replace('#/', ''); go(VIEWS[n] ? n : 'focus'); }
+  else { const n = h.replace('#/', '').replace('habitat', 'village'); go(VIEWS[n] ? n : 'focus'); }
 }
 window.addEventListener('hashchange', handleHash);
 handleHash();
 { const t = St.get().timer; if (t && T.isDue(t)) completeTimer(t); else if (t?.phase === 'focus') requestWake(); }
-if (!St.get().settings.intro && !St.isDemo() && !St.get().sessions.length) { St.set((x) => { x.settings.intro = true; }); setTimeout(() => Focus.say('Hi, I am Pip! Pick a subject and press start.', 5200), 900); }
+// First visit, or first visit since the village arrived: one friendly card, never in the way of a running timer.
+function welcome() {
+  const s = St.get(), v = s.village; if (St.isDemo() || s.timer || v.seen) return; const old = v.welcome;
+  const m = openModal(`<div class="wel"><canvas class="px" id="welP"></canvas></div><h2 class="center">${old ? 'Your forest has become a village!' : 'Welcome to Woodland Kingdom'}</h2><p class="muted center">${old ? `All <b>${old.leaves} Leaves</b>, your sessions and your rewards are exactly as you left them. As a thank-you for the study you have already done, Pip has gathered building materials for you:` : 'Study with Pip, and turn real focus into a little pixel village that is all yours.'}</p>${old ? `<div class="swap"><div>${ico('acorn', 2)}<b>${old.acorns}</b><small>Acorns</small></div><div>${ico('timber', 2)}<b>${old.timber}</b><small>Timber</small></div></div>` : ''}<div class="actions"><button class="btn primary" data-close="tour">Show me around</button><button class="btn ghost" data-close="skip">${old ? 'Explore on my own' : 'Just start studying'}</button></div>`, { label: 'Welcome', onClose: (r) => { St.set((x) => { x.village.seen = true; x.village.welcome = null; x.settings.intro = true; }); if (r === 'tour') setTimeout(() => Tut.start(), 250); else if (old && r === 'skip') go('village'); } });
+  import('./pix.js').then((P) => { const c = $('#welP', m.el); if (c) P.livePip(c, { gear: s.equipped, pose: 'wave' }); });
+}
+if (!arrivedByInvite) setTimeout(welcome, 500);
 
 // ---------- service worker ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
@@ -242,4 +281,4 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) { toast('Update ready. Reload to get it.', 6000); } }); });
   }).catch(() => {});
 }
-window.__ff = { St, T, FX, go, Focus, A }; // handy for demos and tests
+window.__ff = { St, T, FX, go, Focus, A, E, Village, Tut }; // handy for demos and tests
